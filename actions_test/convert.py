@@ -4,7 +4,7 @@ import numpy as np
 from gguf import GGUFReader, GGMLQuantizationType as T
 from gguf.quants import quantize, dequantize
 sys.path.insert(0, ".")
-from tbin_format import dequantize_q4_0, read_tbin_meta, DTYPE_Q4_0
+from tbin_format import dequantize_q4_0, quantize_q4_0, read_tbin_meta, DTYPE_Q4_0
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 reader = GGUFReader(sys.argv[1], "r+")
@@ -21,6 +21,7 @@ SIMPLE = {
     "self_attn.v_proj": ["attn_v"], "self_attn.o_proj": ["attn_output"],
     "self_attn.q_norm": ["attn_q_norm"], "self_attn.k_norm": ["attn_k_norm"],
     "mlp.gate_proj": ["ffn_gate"], "mlp.up_proj": ["ffn_up"], "mlp.down_proj": ["ffn_down"],
+    "layer_scalar": ["layer_output_scale"],
 }
 
 def target(name):
@@ -34,7 +35,6 @@ def target(name):
             if k in gg: return k
     return None
 
-print("template tensors:", [n for n in gg if n.startswith("blk.0.")], flush=True)
 unmapped = []
 for part in range(10):
     fn = f"kaden-code-31b-q4.part{part:02d}.tbin"
@@ -67,7 +67,12 @@ for part in range(10):
                 if g.tensor_type == T.F32:
                     out = arr; stats["f32"] += 1
                 else:
-                    out = quantize(arr, g.tensor_type); stats["requantized"] += 1
+                    print("requantize", k, t["dtype"], "->", g.tensor_type.name, flush=True)
+                    if g.tensor_type == T.Q4_0:
+                        out = np.frombuffer(quantize_q4_0(arr)[0], np.uint8)
+                    else:
+                        out = quantize(arr, g.tensor_type)
+                    stats["requantized"] += 1
                 dst[:] = out.reshape(-1).view(np.uint8)
             done.add(k)
     os.remove(fn)
@@ -75,7 +80,7 @@ for part in range(10):
 reader.data.flush()
 missing = sorted(set(gg) - done)
 print("FINAL", stats, "replaced", len(done), "of", len(gg))
-print("template tensors NOT replaced:", len(missing), missing[:40])
-print("tbin tensors NOT mapped:", len(unmapped), unmapped[:40])
+print("template tensors NOT replaced:", len(missing), missing[:20])
+print("tbin tensors NOT mapped:", len(unmapped), unmapped[:20])
 if missing or unmapped:
     sys.exit("incomplete mapping: refusing to test a model that is partly template weights")

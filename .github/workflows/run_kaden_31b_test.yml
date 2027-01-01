@@ -2,7 +2,7 @@ name: Run and test Kaden Code 31B
 on:
   push:
     branches: [kaden-actions-test]
-    paths: [".github/workflows/run_kaden_31b_test.yml"]
+    paths: [".github/workflows/run_kaden_31b_test.yml", "actions_test/*.py"]
 permissions:
   contents: write
 jobs:
