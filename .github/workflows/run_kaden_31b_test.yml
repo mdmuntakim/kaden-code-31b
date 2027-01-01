@@ -26,8 +26,8 @@ jobs:
           pip install numpy requests /tmp/llama/gguf-py
       - name: Download layout template and patch in Kaden shards
         run: |
-          curl -fL --retry 5 -o model.gguf https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/resolve/main/gemma-4-31B-it-Q4_0.gguf
-          python actions_test/convert.py model.gguf
+          set -o pipefail
+          { df -h . && curl -fL -sS --retry 5 -o model.gguf https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/resolve/main/gemma-4-31B-it-Q4_0.gguf && ls -l model.gguf && python actions_test/convert.py model.gguf; } 2>&1 | tee convert.log
       - name: Start server and test
         run: |
           git config user.name "github-actions[bot]"
@@ -36,8 +36,13 @@ jobs:
           /tmp/llama/build/bin/llama-server -m model.gguf --host 127.0.0.1 --port 8080 -c 4096 -t 4 -np 1 --no-repack --no-warmup --jinja > /tmp/server.log 2>&1 &
           for i in $(seq 1 180); do curl -sf http://127.0.0.1:8080/health && break; sleep 10; done
           python actions_test/run_tests.py
-      - name: Server log on exit
+      - name: Commit logs
         if: always()
         run: |
-          tail -n 80 /tmp/server.log || true
-          free -h
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tail -n 80 convert.log > actions_test/convert_tail.log || true
+          tail -n 80 /tmp/server.log > actions_test/server_tail.log || true
+          git add actions_test/*_tail.log
+          git commit -qm "run logs [skip ci]" || true
+          git pull -q --rebase && git push -q
