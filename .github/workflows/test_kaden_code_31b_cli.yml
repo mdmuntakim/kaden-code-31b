@@ -1,0 +1,47 @@
+name: Test Kaden Code 31B Custom CLI (Verify All 10 .tbin Shards)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-cli-31b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight CLI dependencies
+        run: |
+          pip install --upgrade pip
+          pip install numpy
+
+      - name: Run custom CLI verification across all 10 .part*.tbin shards
+        run: |
+          python load_kaden_code_31b_tbin.py \
+            --verify-all \
+            --remote-release kaden-code-31b-q4 \
+            --repo mdmuntakim/kaden-code-31b \
+            --delete-downloaded \
+            --out-md verify_31b_cli_report.md \
+            --out-json verify_31b_cli_report.json
+
+      - name: Commit CLI verification report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add verify_31b_cli_report.md verify_31b_cli_report.json
+          git commit -m "Add Kaden Code 31B custom CLI verification report [skip ci]" || echo "No changes"
+          git pull --rebase origin main
+          git push origin HEAD:main
