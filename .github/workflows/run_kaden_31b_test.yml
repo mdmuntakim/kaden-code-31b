@@ -1,0 +1,43 @@
+name: Run and test Kaden Code 31B
+on:
+  push:
+    branches: [kaden-actions-test]
+    paths: [".github/workflows/run_kaden_31b_test.yml"]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk, add swap, record machine
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 8G /mnt/kswap && sudo chmod 600 /mnt/kswap && sudo mkswap /mnt/kswap && sudo swapon /mnt/kswap
+          nproc; free -h; df -h .
+      - name: Build llama.cpp
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama
+          cmake -S /tmp/llama -B /tmp/llama/build -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF
+          cmake --build /tmp/llama/build -j4 --target llama-server
+          pip install numpy requests /tmp/llama/gguf-py
+      - name: Download layout template and patch in Kaden shards
+        run: |
+          curl -fL --retry 5 -o model.gguf https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/resolve/main/gemma-4-31B-it-Q4_0.gguf
+          python actions_test/convert.py model.gguf
+      - name: Start server and test
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          sync
+          /tmp/llama/build/bin/llama-server -m model.gguf --host 127.0.0.1 --port 8080 -c 4096 -t 4 -np 1 --no-repack --no-warmup --jinja > /tmp/server.log 2>&1 &
+          for i in $(seq 1 180); do curl -sf http://127.0.0.1:8080/health && break; sleep 10; done
+          python actions_test/run_tests.py
+      - name: Server log on exit
+        if: always()
+        run: |
+          tail -n 80 /tmp/server.log || true
+          free -h
