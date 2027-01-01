@@ -1,0 +1,98 @@
+{
+  "model_name": "Kaden Code 31B",
+  "base_model": "google/gemma-4-31B-it",
+  "license": "Apache-2.0 (base weights: google/gemma-4-31B-it)",
+  "quant": "q4_0",
+  "total_params": 31273088876,
+  "system_prompt_embedded_in_tbin": true,
+  "system_prompt_sha256": "261b14c006caa9e46af2474913db7651ec6e3b894892fc1e72608e72f067451e",
+  "generation_defaults": {
+    "thinking_mode": true,
+    "temperature": 0.2,
+    "top_p": 0.95,
+    "max_new_tokens": 8192
+  },
+  "shards": [
+    {
+      "path": "kaden-code-31b-q4.part00.tbin",
+      "size_bytes": 1874117643,
+      "size_gib": 1.745,
+      "n_tensors": 56,
+      "meta_crc32c": "3c401c02",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part01.tbin",
+      "size_bytes": 1886364514,
+      "size_gib": 1.757,
+      "n_tensors": 94,
+      "meta_crc32c": "df3dda6e",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part02.tbin",
+      "size_bytes": 1895657059,
+      "size_gib": 1.765,
+      "n_tensors": 100,
+      "meta_crc32c": "d305814b",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part03.tbin",
+      "size_bytes": 1886364522,
+      "size_gib": 1.757,
+      "n_tensors": 94,
+      "meta_crc32c": "87c4eae7",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part04.tbin",
+      "size_bytes": 1886277975,
+      "size_gib": 1.757,
+      "n_tensors": 90,
+      "meta_crc32c": "e41eef81",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part05.tbin",
+      "size_bytes": 1895657061,
+      "size_gib": 1.765,
+      "n_tensors": 100,
+      "meta_crc32c": "3055108f",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part06.tbin",
+      "size_bytes": 1886364503,
+      "size_gib": 1.757,
+      "n_tensors": 94,
+      "meta_crc32c": "df7e209a",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part07.tbin",
+      "size_bytes": 1923111497,
+      "size_gib": 1.791,
+      "n_tensors": 434,
+      "meta_crc32c": "61a85daa",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part08.tbin",
+      "size_bytes": 1877532947,
+      "size_gib": 1.749,
+      "n_tensors": 97,
+      "meta_crc32c": "60cb7a89",
+      "under_2gb": true
+    },
+    {
+      "path": "kaden-code-31b-q4.part09.tbin",
+      "size_bytes": 666019499,
+      "size_gib": 0.62,
+      "n_tensors": 29,
+      "meta_crc32c": "5fe1a3cd",
+      "under_2gb": true
+    }
+  ],
+  "completed_at_utc": "2027-01-01T07:32:48.033250+00:00"
+}
