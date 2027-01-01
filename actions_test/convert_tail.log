@@ -1,0 +1,26 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       145G   51G   94G  36% /
+-rw-r--r-- 1 runner runner 17338248128 Jan  1 08:21 model.gguf
+template tensors: ['blk.0.attn_k.weight', 'blk.0.attn_k_norm.weight', 'blk.0.attn_norm.weight', 'blk.0.attn_output.weight', 'blk.0.attn_q.weight', 'blk.0.attn_q_norm.weight', 'blk.0.attn_v.weight', 'blk.0.ffn_down.weight', 'blk.0.ffn_gate.weight', 'blk.0.ffn_norm.weight', 'blk.0.ffn_up.weight', 'blk.0.layer_output_scale.weight', 'blk.0.post_attention_norm.weight', 'blk.0.post_ffw_norm.weight']
+Traceback (most recent call last):
+  File "/home/runner/work/kaden-code-31b/kaden-code-31b/actions_test/convert.py", line 70, in <module>
+    out = quantize(arr, g.tensor_type); stats["requantized"] += 1
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/.local/lib/python3.12/site-packages/gguf/quants.py", line 64, in quantize
+    return q.quantize(data)
+           ^^^^^^^^^^^^^^^^
+  File "/home/runner/.local/lib/python3.12/site-packages/gguf/quants.py", line 244, in quantize
+    return cls.__quantize_array(tensor)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/.local/lib/python3.12/site-packages/gguf/quants.py", line 218, in __quantize_array
+    return _apply_over_grouped_rows(cls.quantize_rows, arr=array, otype=np.uint8, oshape=cls.__shape_to_bytes(array.shape))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/.local/lib/python3.12/site-packages/gguf/quants.py", line 38, in _apply_over_grouped_rows
+    np.concatenate([func(group).ravel() for group in np.array_split(rows, n_groups)], axis=0, out=out)
+                    ^^^^^^^^^^^
+  File "/home/runner/.local/lib/python3.12/site-packages/gguf/quants.py", line 192, in quantize_rows
+    blocks = cls.quantize_blocks(blocks)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/.local/lib/python3.12/site-packages/gguf/quants.py", line 179, in quantize_blocks
+    raise NotImplementedError
+NotImplementedError
