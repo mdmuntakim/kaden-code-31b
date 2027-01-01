@@ -1,35 +1,8 @@
 Traceback (most recent call last):
-  File "/home/runner/work/kaden-code-31b/kaden-code-31b/run_31b_offload_qa.py", line 416, in <module>
+  File "/home/runner/work/kaden-code-31b/kaden-code-31b/run_31b_offload_qa.py", line 447, in <module>
     sys.exit(main())
              ^^^^^^
-  File "/home/runner/work/kaden-code-31b/kaden-code-31b/run_31b_offload_qa.py", line 341, in main
-    out = text_model(
-          ^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1788, in _wrapped_call_impl
-    return self._call_impl(*args, **kwargs)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1799, in _call_impl
-    return forward_call(*args, **kwargs)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/transformers/utils/generic.py", line 1227, in wrapper
-    output = func(self, *args, **kwargs)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/transformers/utils/output_capturing.py", line 362, in wrapper
-    outputs = func(self, *args, **kwargs)
-              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
-    return func(*args, **kwargs)
-           ^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/transformers/models/gemma4/modeling_gemma4.py", line 1618, in forward
-    inputs_embeds = self.embed_tokens(input_ids)
-                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1788, in _wrapped_call_impl
-    return self._call_impl(*args, **kwargs)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1799, in _call_impl
-    return forward_call(*args, **kwargs)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/transformers/models/gemma4/modeling_gemma4.py", line 1426, in forward
-    return super().forward(input_ids) * self.embed_scale.to(self.weight.dtype)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-RuntimeError: Tensor on device meta is not on the expected device cpu!
+  File "/home/runner/work/kaden-code-31b/kaden-code-31b/run_31b_offload_qa.py", line 259, in main
+    text_model.rotary_emb = rot_cls(config=text_cfg, device="cpu")
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: Gemma4TextRotaryEmbedding.__init__() got an unexpected keyword argument 'device'
