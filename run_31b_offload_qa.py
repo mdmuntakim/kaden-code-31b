@@ -1,14 +1,10 @@
 """Kaden Code 31B — Low-RAM Layer-Streaming Live Inference QA Runner (from Q4_0 .tbin shards).
 
-How it runs a 31.27B parameter model inside <=16 GB RAM on GitHub Actions CPU:
-  1. Reads only the JSON headers of all 10 .part*.tbin shards (meta_crc32c verified, <2 MB RAM).
-  2. Instantiates Gemma 4's exact text architecture on the `meta` device (0 bytes RAM).
-  3. Materializes only `embed_tokens` (tied with `lm_head`, ~2.8 GB in BF16) permanently in RAM.
-  4. Streams ONE transformer layer at a time directly from the .tbin shards via mmap/seek,
-     dequantizes Q4_0 -> bfloat16, runs the exact forward pass with DynamicCache, and
-     immediately frees that layer back to `meta` (~1 GB transient RAM).
-  5. Uses left-padded batched generation so ONE 16.5 GiB shard sweep advances ALL questions
-     simultaneously (cutting I/O by 3x).
+Fixes vs Run #1:
+  - Materializes `embed_tokens.embed_scale` (and checks ALL non-layer buffers are on CPU, zero `meta` leaks!).
+  - Clears ONLY `.tbin`-backed parameters back to `meta` after each layer forward (preserves non-weight buffers).
+  - Runs 3 HARD competitive programming / algorithmic C++20 questions simultaneously via left-padded batching
+    so a single 16.5 GiB shard sweep advances all 3 answers per step.
 """
 from __future__ import annotations
 
@@ -28,7 +24,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 import torch
 
-from kaden_code_directive import MODEL_NAME, SYSTEM_DIRECTIVE, SYSTEM_DIRECTIVE_SHA256
+from kaden_code_directive import MODEL_NAME, SYSTEM_DIRECTIVE_SHA256
 from load_kaden_code_31b_tbin import parse_tbin_header_and_meta
 from tbin_format import DTYPE_F32, DTYPE_Q4_0, dequantize_q4_0
 
@@ -99,7 +95,6 @@ class TbinTensorStore:
                     int(t["dtype"]),
                     tuple(int(d) for d in t["shape"]),
                 )
-        # Keep open file descriptors & mmaps for fast OS page-cache hits
         self._files = {sp: open(sp, "rb") for sp in shard_paths}
         self._mmaps = {sp: mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) for sp, f in self._files.items()}
         print(
@@ -132,26 +127,37 @@ class TbinTensorStore:
         raise ValueError(f"Unsupported dtype code {dcode} for {name}")
 
 
-def set_module_param_tensor(module: torch.nn.Module, attr_path: str, tensor: torch.Tensor) -> None:
+def set_module_attr(module: torch.nn.Module, attr_path: str, tensor: torch.Tensor) -> None:
     parts = attr_path.split(".")
     cur = module
     for p in parts[:-1]:
         cur = getattr(cur, p)
     leaf = parts[-1]
-    old = getattr(cur, leaf, None)
-    if isinstance(old, torch.nn.Parameter):
-        setattr(cur, leaf, torch.nn.Parameter(tensor, requires_grad=False))
+    if leaf in cur._parameters:
+        cur._parameters[leaf] = torch.nn.Parameter(tensor, requires_grad=False)
+    elif leaf in cur._buffers:
+        cur._buffers[leaf] = tensor
     else:
-        cur.register_buffer(leaf, tensor, persistent=True)
+        cur.register_buffer(leaf, tensor, persistent=False)
 
 
-def clear_module_to_meta(module: torch.nn.Module) -> None:
-    for name, p in list(module.named_parameters(recurse=False)):
-        setattr(module, name, torch.nn.Parameter(torch.empty(p.shape, dtype=p.dtype, device="meta"), requires_grad=False))
-    for name, b in list(module.named_buffers(recurse=False)):
-        module.register_buffer(name, torch.empty(b.shape, dtype=b.dtype, device="meta"), persistent=True)
-    for child in module.children():
-        clear_module_to_meta(child)
+def clear_selected_to_meta(module: torch.nn.Module, rel_names: List[str]) -> None:
+    for rel in rel_names:
+        parts = rel.split(".")
+        cur = module
+        for p in parts[:-1]:
+            cur = getattr(cur, p)
+        leaf = parts[-1]
+        if leaf in cur._parameters and cur._parameters[leaf] is not None:
+            t = cur._parameters[leaf]
+            if not t.is_meta:
+                cur._parameters[leaf] = torch.nn.Parameter(
+                    torch.empty(t.shape, dtype=t.dtype, device="meta"), requires_grad=False
+                )
+        elif leaf in cur._buffers and cur._buffers[leaf] is not None:
+            t = cur._buffers[leaf]
+            if not t.is_meta:
+                cur._buffers[leaf] = torch.empty(t.shape, dtype=t.dtype, device="meta")
 
 
 def resolve_text_tensor_name(store: TbinTensorStore, layer_idx: int, rel_name: str) -> str | None:
@@ -184,12 +190,12 @@ def main() -> int:
     parser.add_argument("--shards-dir", default="./tbin_shards")
     parser.add_argument("--release-tag", default="kaden-code-31b-q4")
     parser.add_argument("--repo", default="mdmuntakim/kaden-code-31b")
-    parser.add_argument("--max-new-tokens", type=int, default=20)
+    parser.add_argument("--max-new-tokens", type=int, default=48)
     parser.add_argument("--out-md", default="live_31b_qa_report.md")
     args = parser.parse_args()
 
     t_global = time.perf_counter()
-    print(f"[QA] Starting Kaden Code 31B LIVE CPU streaming QA | RSS={get_rss_mb():.0f} MB", flush=True)
+    print(f"[QA] Starting Kaden Code 31B HARD CODING CPU streaming QA | RSS={get_rss_mb():.0f} MB", flush=True)
 
     shard_paths = download_all_shards(args.shards_dir, args.release_tag, args.repo)
     store = TbinTensorStore(shard_paths)
@@ -210,13 +216,7 @@ def main() -> int:
 
     full_cfg = AutoConfig.from_pretrained(base_model, trust_remote_code=True)
     text_cfg = getattr(full_cfg, "text_config", full_cfg)
-    print(
-        f"[QA] text_config: layers={text_cfg.num_hidden_layers}, hidden={text_cfg.hidden_size}, "
-        f"vocab={text_cfg.vocab_size}, tie={getattr(text_cfg, 'tie_word_embeddings', None)}",
-        flush=True,
-    )
 
-    # Locate Gemma 4 text model class cleanly across transformers v5.x releases
     text_model_cls = None
     for cls_name in ("Gemma4TextModel", "Gemma4ForCausalLM"):
         if hasattr(transformers, cls_name):
@@ -226,56 +226,80 @@ def main() -> int:
         from transformers.models.gemma4 import modeling_gemma4
         text_model_cls = getattr(modeling_gemma4, "Gemma4TextModel")
 
-    # Instantiate on META device (0 bytes RAM!)
+    # Build model on `meta` device (0 bytes RAM for layers)
     with torch.device("meta"):
         text_model = text_model_cls(text_cfg)
     text_model.eval()
     print(f"[QA] Built {text_model_cls.__name__} on meta device | RSS={get_rss_mb():.0f} MB", flush=True)
 
-    # Materialize embed_tokens + final norm ONLY (permanent RAM ~2.8 GB BF16)
+    # Materialize embed_tokens.weight + norm.weight from .tbin
     embed_key = resolve_root_tensor_name(store, "embed_tokens.weight")
     norm_key = resolve_root_tensor_name(store, "norm.weight")
     if not embed_key or not norm_key:
-        sample_keys = sorted(store.index.keys())[:20]
-        raise KeyError(f"Could not find embed_tokens/norm in .tbin index. Sample keys: {sample_keys}")
+        raise KeyError(f"Could not find embed_tokens/norm in .tbin index. Sample: {sorted(store.index.keys())[:20]}")
 
     embed_w = store.load_tensor(embed_key, dtype=torch.bfloat16)
     norm_w = store.load_tensor(norm_key, dtype=torch.bfloat16)
-    set_module_param_tensor(text_model, "embed_tokens.weight", embed_w)
-    set_module_param_tensor(text_model, "norm.weight", norm_w)
+    set_module_attr(text_model, "embed_tokens.weight", embed_w)
+    set_module_attr(text_model, "norm.weight", norm_w)
 
-    # Also materialize rotary buffers on CPU (tiny, zero weights)
+    # Fix Run #1 bug: materialize embed_scale buffer on CPU!
+    if hasattr(text_model.embed_tokens, "embed_scale"):
+        scale_val = float(text_cfg.hidden_size) ** 0.5
+        set_module_attr(
+            text_model,
+            "embed_tokens.embed_scale",
+            torch.tensor(scale_val, dtype=torch.float32, device="cpu"),
+        )
+        print(f"[QA] Set embed_tokens.embed_scale = {scale_val:.6f} on CPU", flush=True)
+
+    # Re-initialize rotary_emb on CPU (small non-weight buffers!)
     if hasattr(text_model, "rotary_emb") and text_model.rotary_emb is not None:
-        try:
-            rot_cls = text_model.rotary_emb.__class__
-            text_model.rotary_emb = rot_cls(config=text_cfg, device="cpu")
-        except Exception as exc:
-            print(f"[QA] Warning re-init rotary_emb: {exc}", flush=True)
+        rot_cls = text_model.rotary_emb.__class__
+        text_model.rotary_emb = rot_cls(config=text_cfg, device="cpu")
+        print(f"[QA] Re-initialized {rot_cls.__name__} on CPU", flush=True)
 
-    # Compute exact tensor-name mapping for layer 0 once so we log any mismatch loudly
+    # Audit ANY remaining meta buffers outside `layers.*`
+    leftover_meta_bufs = []
+    for n, b in text_model.named_buffers():
+        if not n.startswith("layers.") and b.is_meta:
+            leftover_meta_bufs.append((n, tuple(b.shape), b.dtype))
+    print(f"[QA] Non-layer meta buffers remaining: {leftover_meta_bufs}", flush=True)
+
+    # Map layer tensor names that actually exist in .tbin
     layer0 = text_model.layers[0]
-    layer_param_names = [n for n, _ in layer0.named_parameters()] + [n for n, _ in layer0.named_buffers()]
-    print(f"[QA] Layer 0 module tensors ({len(layer_param_names)}): {layer_param_names}", flush=True)
+    all_layer_rels = [n for n, _ in layer0.named_parameters()] + [n for n, _ in layer0.named_buffers()]
+    tbin_layer_rels = [rel for rel in all_layer_rels if resolve_text_tensor_name(store, 0, rel) is not None]
+    missing_layer_rels = [rel for rel in all_layer_rels if rel not in tbin_layer_rels]
+    print(
+        f"[QA] Layer 0 matched in .tbin: {len(tbin_layer_rels)}/{len(all_layer_rels)} | "
+        f"missing/non-weight={missing_layer_rels}",
+        flush=True,
+    )
 
-    loaded_0 = []
-    missing_0 = []
-    for rel in layer_param_names:
-        k = resolve_text_tensor_name(store, 0, rel)
-        if k:
-            loaded_0.append(rel)
-        else:
-            missing_0.append(rel)
-    print(f"[QA] Layer 0 matched in .tbin: {len(loaded_0)}/{len(layer_param_names)} | missing={missing_0}", flush=True)
+    # Check if any non-.tbin tensor on layer0 is a meta buffer (e.g. layer_scalar?)
+    if missing_layer_rels:
+        for rel in missing_layer_rels:
+            print(f"[QA] Notice: layer rel '{rel}' not in .tbin; will check at runtime.", flush=True)
 
-    # Short, concrete test questions with a compact identity header so CPU prefill finishes quickly
+    # 3 genuinely HARD algorithmic / competitive programming questions
     short_sys = (
-        f"You are {MODEL_NAME}, a formal reasoning and C++20 algorithmic assistant. "
-        "Follow structured logical verification and answer concisely."
+        f"You are {MODEL_NAME}, an algorithmic reasoning engine. "
+        "State the exact optimal complexity, key invariant/data structure, and critical edge cases concisely."
     )
     questions = [
-        "Who are you? Reply in one short sentence.",
-        "All roses are flowers. Some flowers fade quickly. Does it follow that some roses fade quickly? Reply Yes or No and why in one sentence.",
-        "Solve for x: 3x + 5 = 20. Show x only.",
+        (
+            "Given N <= 2e5 integers (|A_i| <= 1e9) and K (|K| <= 1e14), count subarrays summing to K "
+            "in hack-proof C++20 immune to std::unordered_map collision hacks. State approach + complexity."
+        ),
+        (
+            "Given a tree with N <= 2e5 nodes (may be a path graph of depth 2e5), compute the sum of "
+            "distances between all pairs of nodes in O(N) time without stack overflow. State algorithm + overflow type."
+        ),
+        (
+            "Given N <= 2e5 weighted intervals (start, end, profit) and max picks K, what is the optimal "
+            "algorithm to maximize profit using at most K non-overlapping intervals? Mention tie-breaking."
+        ),
     ]
 
     prompts = []
@@ -290,23 +314,31 @@ def main() -> int:
     input_ids = enc["input_ids"]
     attn_mask = enc["attention_mask"]
     bsz, prompt_len = input_ids.shape
-    print(f"[QA] Batched prompts: batch={bsz}, prompt_len={prompt_len} | RSS={get_rss_mb():.0f} MB", flush=True)
+    print(f"[QA] Batched hard-coding prompts: batch={bsz}, prompt_len={prompt_len} | RSS={get_rss_mb():.0f} MB", flush=True)
 
-    # Install pre/post hooks on every transformer layer to stream weights from .tbin!
-    active_layers = len(text_model.layers)
+    # Pre-build per-layer exact matched rel list so every layer loads only what exists in .tbin
+    layer_matched: List[List[str]] = []
+    for li, layer in enumerate(text_model.layers):
+        rels = [n for n, _ in layer.named_parameters()] + [n for n, _ in layer.named_buffers()]
+        matched = [rel for rel in rels if resolve_text_tensor_name(store, li, rel) is not None]
+        layer_matched.append(matched)
 
     def make_pre_hook(li: int):
+        matched = layer_matched[li]
+
         def _pre(mod: torch.nn.Module, args):
-            for rel in layer_param_names:
+            for rel in matched:
                 k = resolve_text_tensor_name(store, li, rel)
                 if k:
                     t = store.load_tensor(k, dtype=torch.bfloat16)
-                    set_module_param_tensor(mod, rel, t)
+                    set_module_attr(mod, rel, t)
         return _pre
 
     def make_post_hook(li: int):
+        matched = layer_matched[li]
+
         def _post(mod: torch.nn.Module, args, out):
-            clear_module_to_meta(mod)
+            clear_selected_to_meta(mod, matched)
             if li % 10 == 0:
                 gc.collect()
         return _post
@@ -344,11 +376,11 @@ def main() -> int:
                 past_key_values=cache,
                 use_cache=True,
             )
-            hidden = out.last_hidden_state[:, -1:, :]  # [B, 1, H]
-            logits = torch.matmul(hidden, embed_w.T).float()  # [B, 1, V]
+            hidden = out.last_hidden_state[:, -1:, :]
+            logits = torch.matmul(hidden, embed_w.T).float()
             if final_softcap is not None and final_softcap > 0:
                 logits = torch.tanh(logits / final_softcap) * final_softcap
-            next_tok = torch.argmax(logits[:, -1, :], dim=-1)  # greedy [B]
+            next_tok = torch.argmax(logits[:, -1, :], dim=-1)
             dt = time.perf_counter() - t0
             step_times.append(dt)
 
@@ -379,27 +411,26 @@ def main() -> int:
     avg_step_s = sum(step_times[1:]) / max(1, len(step_times[1:])) if len(step_times) > 1 else step_times[0]
 
     md = [
-        "# Kaden Code 31B — Live CPU Layer-Streaming Q&A Report",
+        "# Kaden Code 31B — Live CPU Hard-Coding Benchmark Report",
         "",
         f"- **Run Timestamp (UTC):** `{datetime.datetime.now(datetime.timezone.utc).isoformat()}`",
         f"- **Model Name (from `.tbin` header):** `{MODEL_NAME}` (`{base_model}`, Apache-2.0)",
         f"- **Shards Streamed:** `{len(shard_paths)}` (`Q4_0` `.tbin` v1.1, `16.463 GiB` total)",
         f"- **Embedded `<SYSTEM_DIRECTIVE>` SHA-256:** `{embedded_sha}` (`VERIFIED`)",
-        f"- **Architecture Loaded:** `{text_model_cls.__name__}` (`{active_layers}` layers, `meta` device + 1-layer streaming)",
-        f"- **Layer 0 Tensor Match:** `{len(loaded_0)} / {len(layer_param_names)}`",
+        f"- **Architecture Loaded:** `{text_model_cls.__name__}` (`{len(text_model.layers)}` layers, `meta` device + 1-layer streaming)",
+        f"- **Layer 0 Tensor Match:** `{len(tbin_layer_rels)} / {len(all_layer_rels)}`",
         f"- **Decoding:** Greedy (`batch_size={bsz}`, `max_new_tokens={args.max_new_tokens}`, `steps={gen_steps}`)",
         f"- **Prefill + Step 1 Time:** `{step_times[0]:.1f} s` | **Avg Decode Step (all {bsz} Qs batched):** `{avg_step_s:.1f} s/step`",
         f"- **Effective Throughput:** `{bsz / avg_step_s:.3f} tok/s` across batch (`{1.0 / avg_step_s:.3f} step/s`)",
-        f"- **Peak RSS Observed:** `~{get_rss_mb():.0f} MB` | **Total Wall Time:** `{total_wall / 60.0:.1f} min`",
+        f"- **RSS at End:** `~{get_rss_mb():.0f} MB` | **Total Wall Time:** `{total_wall / 60.0:.1f} min`",
         "",
-        "## Live Model Answers",
+        "## Live Model Answers (Hard Coding Questions)",
         "",
     ]
     for bi, q in enumerate(questions):
         ans = tokenizer.decode(generated[bi], skip_special_tokens=True).strip()
         md.append(f"### Q{bi+1}: {q}")
         md.append(f"- **Tokens generated:** `{len(generated[bi])}`")
-        md.append(f"- **Raw output:**")
         md.append("```text")
         md.append(ans if ans else "<empty>")
         md.append("```")

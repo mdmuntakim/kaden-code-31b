@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       max_new_tokens:
-        description: "Max new tokens per question (batched across all 3 questions)"
+        description: "Max new tokens per hard-coding question (batched across all 3)"
         required: false
-        default: "16"
+        default: "36"
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install "transformers>=5.5.0" numpy safetensors accelerate sentencepiece protobuf
 
-      - name: Run live layer-streaming inference on all 10 .tbin shards
+      - name: Run live layer-streaming inference on 3 hard coding questions
         id: run_qa
         continue-on-error: true
         run: |
@@ -49,7 +49,7 @@ jobs:
             --shards-dir ./tbin_shards \
             --release-tag kaden-code-31b-q4 \
             --repo mdmuntakim/kaden-code-31b \
-            --max-new-tokens "${{ github.event.inputs.max_new_tokens || '16' }}" \
+            --max-new-tokens "${{ github.event.inputs.max_new_tokens || '36' }}" \
             --out-md live_31b_qa_report.md
 
       - name: Commit live QA report or error log
@@ -59,7 +59,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           [ -f live_31b_qa_report.md ] && git add live_31b_qa_report.md || true
           [ -f live_31b_qa_error.log ] && git add live_31b_qa_error.log || true
-          git commit -m "Add Kaden Code 31B live CPU streaming QA output [skip ci]" || echo "No changes"
+          git commit -m "Add Kaden Code 31B live hard-coding QA output [skip ci]" || echo "No changes"
           git pull --rebase origin main
           git push origin HEAD:main
 
