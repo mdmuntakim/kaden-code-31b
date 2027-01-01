@@ -1,0 +1,82 @@
+name: Stream Build Kaden Code 31B Q4_0 .tbin Parts
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_shards:
+        description: "Max .tbin shards to build in this run (0 = ALL ~10 shards)"
+        required: false
+        default: "0"
+      resume_from_shard:
+        description: "Shard index to resume from (0 = start)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: write
+
+jobs:
+  stream-build-31b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      RELEASE_TAG: kaden-code-31b-q4
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight dependencies
+        run: |
+          pip install --upgrade pip
+          pip install numpy requests
+
+      - name: Ensure GitHub Release exists
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --title "Kaden Code 31B (Sharded Q4_0 .tbin v1.1)" \
+              --notes "Sharded Q4_0 .tbin v1.1 export of google/gemma-4-31B-it (Apache-2.0) — NOT GGUF. Full 7-stage C++20 deep-thinking directive embedded directly inside every .tbin header."
+          fi
+
+      - name: Stream-convert safetensors via HTTP Range -> Q4_0 .tbin shards
+        run: |
+          python stream_build_gemma4_31b_tbin.py \
+            --base-model google/gemma-4-31B-it \
+            --out-prefix kaden-code-31b-q4 \
+            --release-tag "$RELEASE_TAG" \
+            --max-shards "${{ github.event.inputs.max_shards }}" \
+            --resume-from-shard "${{ github.event.inputs.resume_from_shard }}" \
+            --delete-after-upload \
+            2>&1 | tee stream_31b.log
+          gh release upload "$RELEASE_TAG" kaden-code-31b-q4.index.json --clobber
+
+      - name: Commit index & status report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp kaden-code-31b-q4.index.json status_31b.json
+          git add status_31b.json
+          git commit -m "Update Kaden Code 31B sharded .tbin build status [skip ci]" || echo "No changes"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Commit failure log tail on error
+        if: failure()
+        run: |
+          if [ -f stream_31b.log ]; then
+            tail -n 120 stream_31b.log > stream_31b_error.log
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add stream_31b_error.log
+            git commit -m "Record Kaden Code 31B stream build error log [skip ci]" || true
+            git pull --rebase origin main || true
+            git push origin HEAD:main || true
+          fi
