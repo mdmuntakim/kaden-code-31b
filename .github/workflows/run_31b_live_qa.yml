@@ -1,0 +1,68 @@
+name: Run Kaden Code 31B Live CPU Streaming QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_new_tokens:
+        description: "Max new tokens per question (batched across all 3 questions)"
+        required: false
+        default: "16"
+
+permissions:
+  contents: write
+
+jobs:
+  live-qa-31b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space for 16.5 GiB .tbin shards
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyTorch CPU + latest transformers (Gemma 4 support)
+        run: |
+          pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install "transformers>=5.5.0" numpy safetensors accelerate sentencepiece protobuf
+
+      - name: Run live layer-streaming inference on all 10 .tbin shards
+        id: run_qa
+        continue-on-error: true
+        run: |
+          python run_31b_offload_qa.py \
+            --shards-dir ./tbin_shards \
+            --release-tag kaden-code-31b-q4 \
+            --repo mdmuntakim/kaden-code-31b \
+            --max-new-tokens "${{ github.event.inputs.max_new_tokens || '16' }}" \
+            --out-md live_31b_qa_report.md
+
+      - name: Commit live QA report or error log
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          [ -f live_31b_qa_report.md ] && git add live_31b_qa_report.md || true
+          [ -f live_31b_qa_error.log ] && git add live_31b_qa_error.log || true
+          git commit -m "Add Kaden Code 31B live CPU streaming QA output [skip ci]" || echo "No changes"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Fail job if QA failed
+        if: steps.run_qa.outcome == 'failure'
+        run: exit 1
